@@ -12,9 +12,9 @@ class A121Radar:
         self,
         serial_port="COM4",
         num_points=40,
-        sweeps_per_frame=32,
+        sweeps_per_frame=64, 
         hwaas=16,
-        frame_rate=10,
+        frame_rate=200,
     ):
 
         self.client = a121.Client.open(

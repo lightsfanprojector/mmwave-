@@ -51,7 +51,7 @@ img = ax.imshow(
     aspect="auto",
     origin="lower",
     vmin=0,
-    vmax=40000
+    vmax=5000
 )
 
 ax.set_title(
