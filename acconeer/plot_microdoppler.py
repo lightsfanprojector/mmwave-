@@ -18,12 +18,14 @@ HISTORY_LENGTH = 200
 ##############################################################################
 
 radar = A121Radar(
-    serial_port="COM4",
+    serial_port="COM5",
     num_points=NUM_POINTS,
     sweeps_per_frame=SWEEPS_PER_FRAME,
 )
 
 radar.start()
+print("HERE")
+print(radar.sensor_config)
 
 ##############################################################################
 # HISTORY BUFFER
@@ -137,7 +139,6 @@ ani = animation.FuncAnimation(
 ##############################################################################
 # RUN
 ##############################################################################
-
 try:
 
     plt.show()

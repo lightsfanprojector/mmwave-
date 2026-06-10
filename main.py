@@ -10,13 +10,16 @@ from scipy.stats import skew, kurtosis
 # CONFIG
 ##############################################################################
 
-H5_FILE = "data/test_iq.h5"
+H5_FILE = "data/test.h5"
 
 OUTPUT_FEATURES = "parsed/features.csv"
 
 SAVE_RANGE_TIME = True
 SAVE_RD_MAPS = True
 SAVE_SPECTROGRAMS = True
+
+SAVE_TRUE_MICRO_DOPPLER = True
+
 
 ##############################################################################
 # LOAD A121 FILE
@@ -160,6 +163,73 @@ def spectral_features(signal):
 ##############################################################################
 # PLOTS
 ##############################################################################
+def save_true_micro_doppler(iq):
+
+    sweep_rate = 1000.0
+    sweeps_per_frame = 32
+
+    PRF = sweep_rate
+    N = sweeps_per_frame
+
+    wavelength = 3e8 / 60e9
+    doppler_to_velocity = wavelength / 2
+
+    # ----------------------------
+    # 1. Find strongest range bin
+    # ----------------------------
+    energy = np.mean(np.abs(iq), axis=(0, 1))
+    target_range_bin = np.argmax(energy)
+
+    # ----------------------------
+    # 2. Build slow-time signal
+    # ----------------------------
+    signal = iq[:, :, target_range_bin]
+    signal = signal.reshape(signal.shape[0] * signal.shape[1])
+
+    # ----------------------------
+    # 3. STFT (micro-doppler core)
+    # ----------------------------
+    from scipy.signal import spectrogram
+
+    f, t, Sxx = spectrogram(
+        signal,
+        fs=PRF,
+        nperseg=64,
+        noverlap=32
+    )
+
+    # ----------------------------
+    # 4. Convert frequency → velocity
+    # ----------------------------
+    velocity_axis = f * doppler_to_velocity
+
+    # ----------------------------
+    # 5. Plot
+    # ----------------------------
+    plt.figure(figsize=(10, 6))
+
+    plt.pcolormesh(
+        t,
+        velocity_axis,
+        10 * np.log10(Sxx + 1e-12),
+        shading="gouraud"
+    )
+
+    plt.xlabel("Time (s)")
+    plt.ylabel("Velocity (m/s)")
+    plt.title("TRUE Micro-Doppler Spectrogram")
+
+    plt.colorbar(label="Power (dB)")
+
+    plt.tight_layout()
+
+    plt.savefig(
+        "images/micro_doppler_true.png",
+        dpi=300
+    )
+
+    plt.close()
+
 
 def save_range_time_plot(range_profile):
 
@@ -406,6 +476,16 @@ def main():
         save_spectrogram(
             micro_signal
         )
+
+        ##########################################################################
+    # TRUE MICRO-DOPPLER
+    ##########################################################################
+
+    if SAVE_TRUE_MICRO_DOPPLER:
+
+        print("Saving TRUE micro-doppler spectrogram...")
+
+        save_true_micro_doppler(iq)
 
     ##########################################################################
     # FEATURES
