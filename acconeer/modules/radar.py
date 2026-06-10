@@ -5,16 +5,18 @@ import numpy as np
 import threading
 import time
 
-
 class A121Radar:
 
     def __init__(
         self,
-        serial_port="COM4",
+        serial_port="COM6",
         num_points=40,
         sweeps_per_frame=32,
-        hwaas=16,
+        hwaas=32,
         frame_rate=10,
+        start_point=10,    
+        step_length=6,     
+        profile=4,         
     ):
 
         self.client = a121.Client.open(
@@ -23,19 +25,30 @@ class A121Radar:
 
         self.sensor_config = a121.SensorConfig()
 
-        self.sensor_config.num_points = num_points
+        # Global frame configurations
         self.sensor_config.sweeps_per_frame = sweeps_per_frame
-        self.sensor_config.hwaas = hwaas
         self.sensor_config.frame_rate = frame_rate
+        
+        # In the A121 API, range parameters belong to the subsweep
+        self.sensor_config.subsweep.num_points = num_points
+        self.sensor_config.subsweep.start_point = start_point
+        self.sensor_config.subsweep.step_length = step_length
+        self.sensor_config.subsweep.hwaas = hwaas
+        
+        # Set profile on the subsweep
+        if profile == 3:
+            self.sensor_config.subsweep.profile = a121.Profile.PROFILE_3
+        elif profile == 4:
+            self.sensor_config.subsweep.profile = a121.Profile.PROFILE_4
 
         self.client.setup_session(
             self.sensor_config
         )
 
         self.latest_frame = None
-
         self.running = False
         self.thread = None
+
 
     ##########################################################################
     # Acquisition Thread

@@ -10,11 +10,13 @@ from modules.radar import A121Radar
 
 NUM_POINTS = 40
 SWEEPS_PER_FRAME = 32
+
+# Number of history columns to display on screen (Time axis)
 HISTORY_LENGTH = 200
 
-C = 3e8
-FC = 60e9
-LAMBDA = C / FC
+# Doppler resolution (Length of the sliding window FFT)
+# 64 or 128 gives much sharper velocity tracks than 32
+N_FFT = 64  
 
 ##############################################################################
 # RADAR
@@ -24,110 +26,101 @@ radar = A121Radar(
     serial_port="COM5",
     num_points=NUM_POINTS,
     sweeps_per_frame=SWEEPS_PER_FRAME,
+    start_point=10,         # Starts at 2.5 cm
+    step_length=6,          # Divisor of 24 (1.5 cm steps -> ~62.5 cm max range)
+    profile=4,              # Stronger pulse energy
+    hwaas=32                # Hardware averaging to clean up background noise
 )
 
 radar.start()
+print("Radar Session Started Successfully")
 
 ##############################################################################
-# CORRECT TIME BASE
+# CONTINUOUS RAW HISTORY BUFFER & DISPLAY MATRIX
 ##############################################################################
 
-FRAME_RATE = radar.sensor_config.frame_rate or 10.0
-SWEEP_RATE = FRAME_RATE * SWEEPS_PER_FRAME
+# Allocate a 1D continuous buffer for raw complex IQ signals over time
+IQ_BUFFER_SIZE = HISTORY_LENGTH * SWEEPS_PER_FRAME
+iq_history = np.zeros((IQ_BUFFER_SIZE,), dtype=complex)
+
+# Create the 2D display matrix (Rows = Doppler bins, Columns = Time history)
+doppler_plot_data = np.zeros((N_FFT, HISTORY_LENGTH))
 
 ##############################################################################
-# DOPPLER AXIS (VELOCITY)
-##############################################################################
-
-fd = np.fft.fftshift(
-    np.fft.fftfreq(SWEEPS_PER_FRAME, d=1 / SWEEP_RATE)
-)
-
-velocity_axis = fd * LAMBDA / 2
-
-##############################################################################
-# HISTORY BUFFER
-##############################################################################
-
-doppler_history = np.zeros((HISTORY_LENGTH, SWEEPS_PER_FRAME))
-
-##############################################################################
-# PLOT
+# PLOT SETUP
 ##############################################################################
 
 fig, ax = plt.subplots(figsize=(12, 6))
 
+# We use a Decibel (dB) scale. vmin/vmax represent dB values above floor
 img = ax.imshow(
-    doppler_history.T,
+    doppler_plot_data,
     aspect="auto",
     origin="lower",
-    extent=[
-        0,
-        HISTORY_LENGTH,
-        velocity_axis[0],
-        velocity_axis[-1]
-    ]
+    vmin=10,
+    vmax=50,
+    cmap="viridis"
 )
 
-ax.set_title("FFT Doppler Velocity–Time Spectrogram")
-ax.set_xlabel("Time")
-ax.set_ylabel("Velocity (m/s)")
+ax.set_title("Live Optimized Micro-Doppler Spectrogram")
+ax.set_xlabel("Time (History)")
+ax.set_ylabel("Velocity / Doppler Bin (Centered at 0)")
 
-cbar = plt.colorbar(img)
-cbar.set_label("Magnitude")
+cbar = plt.colorbar(img, ax=ax)
+cbar.set_label("Relative Intensity (dB)")
+
+# Apply a Hanning window to prevent spectral leakage blurring the graph
+window = np.hanning(N_FFT)
 
 ##############################################################################
-# UPDATE
+# UPDATE PROCESSOR
 ##############################################################################
 
 def update(_):
-
-    global doppler_history
+    global iq_history, doppler_plot_data
 
     frame = radar.get_frame()
     if frame is None:
         return [img]
 
-    iq = frame["iq"]  # shape: (range, sweeps)
+    iq = frame["iq"]         # Shape: (SWEEPS_PER_FRAME, NUM_POINTS)
+    mag = frame["magnitude"]
 
-    # ------------------------------------------------------------
-    # 1. Pick strongest range bin (target isolation)
-    # ------------------------------------------------------------
-    energy = np.mean(np.abs(iq), axis=1)
-    target_bin = np.argmax(energy)
+    # 1. Isolate the range bin containing the strongest reflection (the target)
+    strongest_bin = np.argmax(np.mean(mag, axis=0))
+    signal_segment = iq[:, strongest_bin] 
 
-    signal = iq[target_bin, :]  # (sweeps,)
+    # 2. Append raw complex sweeps into the continuous time-series buffer
+    iq_history = np.roll(iq_history, -SWEEPS_PER_FRAME)
+    iq_history[-SWEEPS_PER_FRAME:] = signal_segment
 
-    # ------------------------------------------------------------
-    # 2. Remove DC clutter
-    # ------------------------------------------------------------
-    signal = signal - np.mean(signal)
+    # 3. Shift the visual columns on the display matrix to the left
+    doppler_plot_data[:, :-1] = doppler_plot_data[:, 1:]
 
-    # optional windowing (improves FFT quality)
-    window = np.hanning(len(signal))
-    signal = signal * window
+    # 4. Extract the most recent chunk of time data
+    latest_iq_window = iq_history[-N_FFT:].copy()
 
-    # ------------------------------------------------------------
-    # 3. Doppler FFT
-    # ------------------------------------------------------------
-    doppler = np.abs(
-        np.fft.fftshift(
-            np.fft.fft(signal)
-        )
+    # --- CLUTTER FILTER (Crucial for Micro-Doppler) ---
+    # Subtract the mean of the signal window. This removes the "Zero-Doppler" 
+    # blinding line caused by non-moving physical objects (walls, tables, floors)
+    latest_iq_window -= np.mean(latest_iq_window)
+
+    # 5. Apply the smoothing window and compute the continuous FFT
+    fft_res = np.fft.fftshift(
+        np.fft.fft(latest_iq_window * window)
     )
 
-    # ------------------------------------------------------------
-    # 4. Update history
-    # ------------------------------------------------------------
-    doppler_history = np.roll(doppler_history, -1, axis=0)
-    doppler_history[-1] = doppler
+    # 6. Convert to Decibels (dB) log scale so light movements stand out clearly
+    doppler_db = 20 * np.log10(np.abs(fft_res) + 1e-5)
 
-    img.set_data(doppler_history.T)
+    # 7. Update the newest column in the visual matrix
+    doppler_plot_data[:, -1] = doppler_db
 
-    img.set_clim(
-        vmin=np.min(doppler_history),
-        vmax=np.max(doppler_history) + 1e-6
-    )
+    # 8. Push data to plot image
+    img.set_data(doppler_plot_data)
+
+    # OPTIONAL: Uncomment the line below if you want the colors to auto-scale automatically
+    # img.set_clim(vmin=np.min(doppler_plot_data), vmax=np.max(doppler_plot_data))
 
     return [img]
 
@@ -135,15 +128,8 @@ def update(_):
 # RUN
 ##############################################################################
 
-ani = animation.FuncAnimation(
-    fig,
-    update,
-    interval=100,
-    blit=False,
-    cache_frame_data=False
-)
-
 try:
     plt.show()
 finally:
     radar.stop()
+    print("Radar Session Terminated Safely")
