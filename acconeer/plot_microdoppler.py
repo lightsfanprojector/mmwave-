@@ -18,12 +18,14 @@ HISTORY_LENGTH = 200
 ##############################################################################
 
 radar = A121Radar(
-    serial_port="COM4",
+    serial_port="COM6",
     num_points=NUM_POINTS,
     sweeps_per_frame=SWEEPS_PER_FRAME,
 )
 
 radar.start()
+
+print(radar.sensor_config)
 
 ##############################################################################
 # HISTORY BUFFER
@@ -47,7 +49,9 @@ fig, ax = plt.subplots(
 img = ax.imshow(
     doppler_history.T,
     aspect="auto",
-    origin="lower"
+    origin="lower",
+    vmin=0,
+    vmax=40000
 )
 
 ax.set_title(
@@ -113,11 +117,6 @@ def update(_):
 
     img.set_data(
         doppler_history.T
-    )
-
-    img.set_clim(
-        vmin=np.min(doppler_history),
-        vmax=np.max(doppler_history) + 1e-6
     )
 
     return [img]
