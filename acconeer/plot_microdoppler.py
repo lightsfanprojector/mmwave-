@@ -18,7 +18,7 @@ HISTORY_LENGTH = 200
 ##############################################################################
 
 radar = A121Radar(
-    serial_port="COM6",
+    serial_port="COM4",
     num_points=NUM_POINTS,
     sweeps_per_frame=SWEEPS_PER_FRAME,
 )
