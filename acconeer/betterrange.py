@@ -23,7 +23,7 @@ HWAAS = 64
 ##############################################################################
 
 radar = A121Radar(
-    serial_port="COM5",      # Kept your active port
+    serial_port="COM8",      # Kept your active port
     start_m=START_M,
     end_m=END_M,
     step_length=STEP_LENGTH,
