@@ -9,46 +9,44 @@ class A121Radar:
 
     def __init__(
         self,
-        serial_port="COM6",
-        num_points=40,
-        sweeps_per_frame=32,
-        hwaas=32,
+        serial_port="COM4",
+        start_m=0.4,       # Profile 4 works best starting around 0.4m
+        end_m=0.7,         # Extending out to 1 meter
+        step_length=2,
+        hwaas=64,          # Doubled from 16 to 64 to drastically cut noise
+        sweeps_per_frame=64, # Increased for cleaner FFTs/Doppler processing
         frame_rate=10,
-        start_point=10,    
-        step_length=6,     
-        profile=4,         
     ):
 
-        self.client = a121.Client.open(
-            serial_port=serial_port
-        )
-
+        self.client = a121.Client.open(serial_port=serial_port)
         self.sensor_config = a121.SensorConfig()
 
-        # Global frame configurations
+        # 1. Set to Profile 4 for longer range/better energy coupling
+        self.sensor_config.profile = a121.Profile.PROFILE_4
+
+        # 2. Hardware Averaging (Crucial for noise reduction)
+        self.sensor_config.hwaas = hwaas
         self.sensor_config.sweeps_per_frame = sweeps_per_frame
         self.sensor_config.frame_rate = frame_rate
-        
-        # In the A121 API, range parameters belong to the subsweep
-        self.sensor_config.subsweep.num_points = num_points
-        self.sensor_config.subsweep.start_point = start_point
-        self.sensor_config.subsweep.step_length = step_length
-        self.sensor_config.subsweep.hwaas = hwaas
-        
-        # Set profile on the subsweep
-        if profile == 3:
-            self.sensor_config.subsweep.profile = a121.Profile.PROFILE_3
-        elif profile == 4:
-            self.sensor_config.subsweep.profile = a121.Profile.PROFILE_4
 
-        self.client.setup_session(
-            self.sensor_config
-        )
+        # 3. Lower Receiver Gain (Prevents amplifying thermal noise floor)
+        # Scale is typically 0 to 23; 10-12 is a solid middle ground
+        self.sensor_config.receiver_gain = 12
+
+        # 4. Range Configuration
+        # (Using subsweeps interface standard for explicit multi-point setups)
+        self.sensor_config.subsweeps[0].start_point = int(start_m / 0.0025)
+        self.sensor_config.subsweeps[0].step_length = step_length
+        
+        # Calculate approximate number of points needed to fill the distance
+        total_distance_points = int((end_m - start_m) / 0.0025)
+        self.sensor_config.subsweeps[0].num_points = max(10, total_distance_points // step_length)
+
+        self.client.setup_session(self.sensor_config)
 
         self.latest_frame = None
         self.running = False
         self.thread = None
-
 
     ##########################################################################
     # Acquisition Thread
